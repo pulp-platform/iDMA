@@ -32,6 +32,9 @@ module idma_inst64_top #(
     input  logic                          clk_i,
     input  logic                          rst_ni,
     input  logic                          testmode_i,
+    // burst limit of the next transfers: if enabled, at most 2^max_llen_i beats
+    input  logic                          reduce_len_i,
+    input  logic [2:0]                    max_llen_i,
     // AXI4 bus
     output axi_req_t    [NumChannels-1:0] axi_req_o,
     input  axi_res_t    [NumChannels-1:0] axi_res_i,
@@ -358,10 +361,10 @@ module idma_inst64_top #(
         idma_fe_req_d.burst_req.opt.dst.region         = 4'b0;
         idma_fe_req_d.burst_req.opt.beo.decouple_aw    = 1'b0;
         idma_fe_req_d.burst_req.opt.beo.decouple_rw    = 1'b0;
-        idma_fe_req_d.burst_req.opt.beo.src_max_llen   = 3'b0;
-        idma_fe_req_d.burst_req.opt.beo.dst_max_llen   = 3'b0;
-        idma_fe_req_d.burst_req.opt.beo.src_reduce_len = 1'b0;
-        idma_fe_req_d.burst_req.opt.beo.dst_reduce_len = 1'b0;
+        idma_fe_req_d.burst_req.opt.beo.src_max_llen   = max_llen_i;
+        idma_fe_req_d.burst_req.opt.beo.dst_max_llen   = max_llen_i;
+        idma_fe_req_d.burst_req.opt.beo.src_reduce_len = reduce_len_i;
+        idma_fe_req_d.burst_req.opt.beo.dst_reduce_len = reduce_len_i;
         idma_fe_req_d.burst_req.opt.last               = 1'b0;
 
         // frontend config

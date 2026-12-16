@@ -114,6 +114,8 @@ module tb_idma_inst64_busy #(
         .clk_i           ( clk           ),
         .rst_ni          ( rst_n         ),
         .testmode_i      ( 1'b0          ),
+        .reduce_len_i    ( '0 ),
+        .max_llen_i      ( '0 ),
         .axi_req_o       ( dma_req       ),
         .axi_res_i       ( dma_rsp       ),
         .busy_o          ( busy          ),
