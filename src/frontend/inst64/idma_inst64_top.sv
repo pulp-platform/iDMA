@@ -148,7 +148,7 @@ module idma_inst64_top #(
     // internal OBI channels
     obi_req_t [NumChannels-1:0] obi_read_req, obi_write_req;
     obi_res_t [NumChannels-1:0] obi_read_rsp, obi_write_rsp;
-    logic     [NumChannels-1:0] obi_we_q, obi_we_d;
+    logic     [NumChannels-1:0] obi_we_d, obi_rsp_we, obi_rsp_sel_full, obi_req_valid;
     logic                       obi_req_o_rready;
 
     // backend signals
@@ -302,7 +302,25 @@ module idma_inst64_top #(
             end
         end
 
-        `FF(obi_we_q[c], obi_we_d[c], '0, clk_i, rst_ni)
+        // Each response goes to the port that issued its request. The write port can stall its
+        // responses for long (they retire behind an outstanding AXI B), so queue the choice.
+        fifo_v3 #(
+            .DATA_WIDTH ( 32'd1             ),
+            .DEPTH      ( 2 * NumAxInFlight )
+        ) i_obi_rsp_sel_fifo (
+            .clk_i,
+            .rst_ni,
+            .flush_i    ( 1'b0                                    ),
+            .testmode_i,
+            .full_o     ( obi_rsp_sel_full[c]                     ),
+            .empty_o    ( /* NC */                                ),
+            .usage_o    ( /* NC */                                ),
+            .data_i     ( obi_we_d[c]                             ),
+            .push_i     ( obi_req_o[c].req & obi_res_i[c].gnt     ),
+            .data_o     ( obi_rsp_we[c]                           ),
+            .pop_i      ( obi_res_i[c].rvalid & obi_req_o[c].rready )
+        );
+
         stream_mux #(
             .DATA_T       ( obi_a_chan_t ),
             .N_INP        ( 32'd2  )
@@ -312,25 +330,24 @@ module idma_inst64_top #(
             .inp_ready_o  ( {obi_write_rsp[c].gnt,      obi_read_rsp[c].gnt   } ),
             .inp_sel_i    ( obi_we_d[c]                                         ),
             .oup_data_o   ( obi_req_o[c].a                                      ),
-            .oup_valid_o  ( obi_req_o[c].req                                    ),
-            .oup_ready_i  ( obi_res_i[c].gnt                                    )
+            .oup_valid_o  ( obi_req_valid[c]                                    ),
+            .oup_ready_i  ( obi_res_i[c].gnt & ~obi_rsp_sel_full[c]             )
         );
+        assign obi_req_o[c].req = obi_req_valid[c] & ~obi_rsp_sel_full[c];
 
         stream_demux #(
             .N_OUP       ( 32'd2 )
         ) i_obi_rw_demux (
             .inp_valid_i ( obi_res_i[c].rvalid ),
             .inp_ready_o ( obi_req_o[c].rready ),
-            .oup_sel_i   ( obi_we_q[c]                      ),
+            .oup_sel_i   ( obi_rsp_we[c]                    ),
             .oup_valid_o ( {obi_write_rsp[c].rvalid , obi_read_rsp[c].rvalid } ),
             .oup_ready_i ( {obi_write_req[c].rready ,  obi_read_req[c].rready    } )
         );
 
         always_comb begin : gen_obi_response
             obi_write_rsp[c].r = obi_res_i[c].r;
-            obi_read_rsp[c].r = obi_res_i[c].r;
-        end
-            end
+            obi_read_rsp[c].r  = obi_res_i[c].r;
         end
 
         assign busy_o[c] = (|idma_busy[c]) | idma_nd_busy[c];
