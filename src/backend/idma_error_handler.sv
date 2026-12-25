@@ -269,7 +269,8 @@ module idma_error_handler #(
                     rsp_o.pld.burst_addr = r_addr_head;
                     //store_update         = 1'b1;
                     rsp_valid_o          = 1'b1;
-                    // block write datapath response on read error
+                    // consume the read error; block write datapath response on read error
+                    r_dp_ready_o         = rsp_ready_i;
                     w_dp_ready_o         = 1'b0;
                     // go to wait state once response is accepted
                     if (rsp_ready_i) begin
