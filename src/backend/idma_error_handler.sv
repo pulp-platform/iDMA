@@ -132,6 +132,9 @@ module idma_error_handler #(
     // A write response is presented but not yet accepted
     logic w_rsp_stalled_d, w_rsp_stalled_q;
 
+    // The last flag of the oldest active 1D transfer
+    logic super_last, super_last_q;
+
 
     //--------------------------------------
     // Burst Address FIFOs
@@ -202,6 +205,10 @@ module idma_error_handler #(
         end
     end
 
+    // `w_super_last_i` moves on with the write responses. Hold the flag of the transfer an error
+    // was reported for until its deferred response is sent.
+    assign super_last = (state_q == IDLE) ? w_super_last_i : super_last_q;
+
 
     //--------------------------------------
     // Error Handler FSM
@@ -211,7 +218,7 @@ module idma_error_handler #(
         // defaults:
         // interfaces are idle
         rsp_o              =  '0;
-        rsp_o.last         = w_super_last_i;
+        rsp_o.last         = super_last;
         rsp_valid_o        = 1'b0;
         eh_ready_o         = 1'b0;
         r_dp_ready_o       =  '0;
@@ -236,7 +243,7 @@ module idma_error_handler #(
                 // a proper write response (lowest priority)
                 if (w_dp_rsp_i.resp == axi_pkg::RESP_OKAY & w_dp_valid_i & w_last_burst_i) begin
                     rsp_o       =  '0;
-                    rsp_o.last  = w_super_last_i;
+                    rsp_o.last  = super_last;
                     rsp_valid_o = 1'b1;
                     w_rsp_stalled_d = !rsp_ready_i;
                     //rb_out_ready = 1'b1; // pop buffer
@@ -246,7 +253,7 @@ module idma_error_handler #(
                 if (w_dp_rsp_i.resp != axi_pkg::RESP_OKAY & w_dp_valid_i) begin
                     // assemble error package
                     rsp_o.error          = 1'b1;
-                    rsp_o.last           = w_super_last_i;
+                    rsp_o.last           = super_last;
                     rsp_o.pld.cause      = w_dp_rsp_i.resp;
                     rsp_o.pld.err_type   = idma_pkg::BUS_WRITE;
                     rsp_o.pld.burst_addr = w_addr_head;
@@ -273,7 +280,7 @@ module idma_error_handler #(
                 end else if (r_dp_rsp_i.resp != axi_pkg::RESP_OKAY & r_dp_valid_i) begin
                     // assemble error package
                     rsp_o.error          = 1'b1;
-                    rsp_o.last           = w_super_last_i;
+                    rsp_o.last           = super_last;
                     rsp_o.pld.cause      = r_dp_rsp_i.resp;
                     rsp_o.pld.err_type   = idma_pkg::BUS_READ;
                     rsp_o.pld.burst_addr = r_addr_head;
@@ -398,6 +405,7 @@ module idma_error_handler #(
     //--------------------------------------
     `FF(state_q,         state_d, IDLE, clk_i, rst_ni)
     `FF(num_outst_q, num_outst_d,   '0, clk_i, rst_ni)
+    `FF(super_last_q, super_last,   '0, clk_i, rst_ni)
     `FF(w_rsp_stalled_q, w_rsp_stalled_d, '0, clk_i, rst_ni)
 
 endmodule
