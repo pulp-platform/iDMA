@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+### Fixed
+- Error handler recovery:
+  - `eh_cnt_busy` holds with the maximum number of transfers in flight, and an `ABORT` is accepted
+    [#300](https://github.com/pulp-platform/iDMA/issues/300).
+
 ## 0.7.4 - 2026-10-06
 
 MX changes the on-chip MX format and layout; MX has no production users yet, so they stay on 0.7.x.

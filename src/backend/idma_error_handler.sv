@@ -98,8 +98,10 @@ module idma_error_handler #(
 );
 
     /// The number of outstanding 1D transfers in the datapath needs to be tracked with a simple
-    /// credit counter. Define the appropriate type here.
-    typedef logic [$clog2(MetaFifoDepth)-1:0] num_outst_t;
+    /// credit counter. Define the appropriate type here. The write response FIFOs hold up to
+    /// `MetaFifoDepth` transfers, one more can wait in the legalizer and one for its deferred
+    /// response.
+    typedef logic [cc_pkg::cnt_width(MetaFifoDepth + 32'd2)-1:0] num_outst_t;
 
     /// The state of the error handling FSM:
     /// - `IDLE`: The idle state, error handler operates in pass-trough
