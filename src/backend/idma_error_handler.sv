@@ -129,6 +129,9 @@ module idma_error_handler #(
     // Number of outstanding 1D transfers in the datapath
     num_outst_t num_outst_d, num_outst_q;
 
+    // At least one write burst still waits for its response
+    logic w_rsp_pending;
+
     // A write response is presented but not yet accepted
     logic w_rsp_stalled_d, w_rsp_stalled_q;
 
@@ -177,7 +180,7 @@ module idma_error_handler #(
         .valid_i      ( w_consume_i         ),
         .ready_o      ( /* NOT CONNECTED */ ),
         .data_o       ( w_addr_head         ),
-        .valid_o      ( /* NOT CONNECTED */ ),
+        .valid_o      ( w_rsp_pending       ),
         .ready_i      ( w_store_pop         )
     );
 
@@ -380,8 +383,8 @@ module idma_error_handler #(
                 // let the current transfer finish
                 w_dp_ready_o = 1'b1;
                 r_dp_ready_o = 1'b1;
-                // once the datapath is idle return to idle
-                if (!dp_busy_i) begin
+                // once the datapath is idle and all write responses arrived return to idle
+                if (!dp_busy_i & !w_rsp_pending) begin
                     state_d          = EMIT_EXTRA_RSP;
                     legalizer_kill_o = 1'b1;
                 end
