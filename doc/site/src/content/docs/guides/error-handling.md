@@ -53,11 +53,11 @@ The error handler (`idma_error_handler`) implements a 5-state FSM:
 | `WAIT` | Error reported to software. Waiting for CONTINUE or ABORT action | -> `IDLE` on CONTINUE; -> `IDLE` if ABORT with multiple outstanding; -> `LEG_FLUSH` if ABORT with single outstanding |
 | `WAIT_LAST_W` | Like WAIT, but the error occurred on the last write burst of a 1D transfer. Requires an extra response after handling | -> `EMIT_EXTRA_RSP` on CONTINUE; -> `EMIT_EXTRA_RSP` if ABORT with multiple outstanding; -> `LEG_FLUSH` if ABORT with single outstanding |
 | `EMIT_EXTRA_RSP` | Send the completion response that was deferred due to the error | -> `IDLE` when response is accepted |
-| `LEG_FLUSH` | Flush the legalizer: drain remaining bursts, poison data (drive all-zero strobes on remaining write bursts so the destination memory is not corrupted by stale buffer contents), then kill the active transfer | -> `EMIT_EXTRA_RSP` when datapath is idle |
+| `LEG_FLUSH` | Flush the legalizer: drain remaining bursts, poison data (drive all-zero strobes on remaining write bursts so the destination memory is not corrupted by stale buffer contents), then kill the active transfer | -> `EMIT_EXTRA_RSP` when the datapath is idle and all write responses have returned |
 
 The `WAIT_LAST_W` state exists because write errors on the last burst of a transfer require special handling. Normally, the backend emits a completion response when the last write finishes. But if that last write *also* faults, the error response must be sent *before* the completion response, requiring an extra `EMIT_EXTRA_RSP` state.
 
-Read errors have higher priority than write errors - if both occur simultaneously, the read error is reported first.
+Read errors have higher priority than write errors - if both occur simultaneously, the read error is reported first. The write error follows once the transfer continues; a flush after ABORT discards all further errors of the transfer. A write response that is already waiting for `rsp_ready` is not overtaken.
 
 ## Actions
 
@@ -66,7 +66,7 @@ Software responds to an error via the `idma_eh_req_t` interface:
 | Action | Value | Behavior |
 |--------|-------|----------|
 | `CONTINUE` | `1'b0` | Complete the remaining bursts of the current 1D transfer normally. Data for the faulting burst is undefined |
-| `ABORT` | `1'b1` | Abort the current 1D transfer. The legalizer is flushed (remaining bursts suppressed) and the datapath drains. If multiple 1D transfers are outstanding, abort degrades to continue (see below) |
+| `ABORT` | `1'b1` | Abort the current 1D transfer. The legalizer is flushed (remaining bursts suppressed) and the datapath drains. If multiple 1D transfers are outstanding, including one accepted together with the action, abort degrades to continue (see below) |
 
 **Data integrity on CONTINUE**: When a read error occurs, the data for that burst is undefined (whatever the bus returned). The buffer may contain partial or garbage data. If CONTINUE is selected, subsequent bursts are read normally but the faulting burst's data is corrupted in the destination.
 
@@ -101,7 +101,8 @@ After issuing CONTINUE or ABORT and receiving the final completion response, the
 - **AXI-to-AXI only**: The error handler is only instantiated for backend variants with a single AXI read port and a single AXI write port (i.e., the `rw_axi` variant). Mixed-protocol variants (`r_obi_w_axi`, `r_axi_w_obi`) and multi-port variants (`rw_axi_rw_axis`) will produce a fatal elaboration error (`$fatal`) if `ErrorCap = ERROR_HANDLING`. See the [Backend](../architecture/backend/) page for the full variant matrix
 - **ErrorCap parameter**: Must be set at elaboration time. When `NO_ERROR_HANDLING`, all error signals are tied to neutral values and the error handler is bypassed
 - **AXI compliance**: Once a burst is issued, all beats must complete - the error handler cannot cancel individual beats mid-burst. ABORT takes effect at burst boundaries
-- **Outstanding transfer limit**: The error handler tracks outstanding transfers with a credit counter sized to `MetaFifoDepth`. The `cnt_busy` signal indicates transfers are still in-flight
+- **Outstanding transfer limit**: The error handler tracks outstanding transfers with a credit counter sized to `MetaFifoDepth + 2`. The `cnt_busy` signal indicates transfers are still in-flight
+- **ABORT needs coupled bursts**: With `decouple_rw` set, the flush can stop the read and the write side after a different number of bytes. The datapath then never drains and the backend stays busy. Only use CONTINUE for such transfers
 
 ## Source Files
 

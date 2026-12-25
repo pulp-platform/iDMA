@@ -5,6 +5,22 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+### Fixed
+- Error handler recovery:
+  - `eh_cnt_busy` holds with the maximum number of transfers in flight, and an `ABORT` is accepted
+    [#300](https://github.com/pulp-platform/iDMA/issues/300).
+  - A read error is consumed when it is reported together with a write error. It was reported
+    again after every action [#298](https://github.com/pulp-platform/iDMA/issues/298).
+  - A write response that waits for `rsp_ready_i` is no longer replaced by a read error.
+  - The deferred completion carries the last flag of its own transfer
+    [#299](https://github.com/pulp-platform/iDMA/issues/299).
+  - `ABORT` waits for all outstanding write responses. A late response completed the transfer a
+    second time or was reported as an error of a transfer that was already done
+    [#307](https://github.com/pulp-platform/iDMA/issues/307).
+  - `ABORT` no longer drops a transfer that is accepted in the same cycle.
+
 ## 0.7.4 - 2026-10-06
 
 MX changes the on-chip MX format and layout; MX has no production users yet, so they stay on 0.7.x.

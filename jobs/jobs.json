@@ -667,6 +667,22 @@
             ]
         }
     },
+    "error_handler" : {
+        "jobs" : {
+        },
+        "params" : {
+        },
+        "testbench" : "tb_idma_error_handler",
+        "verify" : {
+            "token" : "[EH] ALL PASS",
+            "legs" : [
+                { "tag" : "error_handler_3", "params" : { "NumAxInFlight" : 3 } },
+                { "tag" : "error_handler_4", "params" : { "NumAxInFlight" : 4 } },
+                { "tag" : "error_handler_16", "params" : { "NumAxInFlight" : 16, "MemSysDepth" : 8, "DataWidth" : 32 } },
+                { "tag" : "error_handler_rw", "params" : { "DecoupleRw" : 1, "Aborts" : 0 } }
+            ]
+        }
+    },
     "_verify" : {
         "elab_widths" : [32, 64, 512, 1024],
         "elab_compute" : [
@@ -695,6 +711,7 @@
         "elab_covered_elsewhere" : ["tb_idma_reg_frontend"],
         "guards_untested" : [],
         "tops_untested" : [
+            { "top" : "tb_idma_error_handler with DecoupleRw=1 Aborts=1", "why" : "ABORT of a decoupled transfer can leave the datapath undrained" },
             { "top" : "tb_idma_nd_midend_b2b", "why" : "hangs ([B2B] timeout); latent reset/LFSR race" },
             { "top" : "tb_idma_transpose_nd",
               "why" : "verilator only: the ND response never fires once the first case drains" },

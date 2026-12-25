@@ -98,8 +98,10 @@ module idma_error_handler #(
 );
 
     /// The number of outstanding 1D transfers in the datapath needs to be tracked with a simple
-    /// credit counter. Define the appropriate type here.
-    typedef logic [$clog2(MetaFifoDepth)-1:0] num_outst_t;
+    /// credit counter. Define the appropriate type here. The write response FIFOs hold up to
+    /// `MetaFifoDepth` transfers, one more can wait in the legalizer and one for its deferred
+    /// response.
+    typedef logic [cc_pkg::cnt_width(MetaFifoDepth + 32'd2)-1:0] num_outst_t;
 
     /// The state of the error handling FSM:
     /// - `IDLE`: The idle state, error handler operates in pass-trough
@@ -126,6 +128,21 @@ module idma_error_handler #(
 
     // Number of outstanding 1D transfers in the datapath
     num_outst_t num_outst_d, num_outst_q;
+
+    // More than one 1D transfer is active, including one accepted in the current cycle
+    logic multi_outst;
+
+    // At least one write burst still waits for its response
+    logic w_rsp_pending;
+
+    // The aborted 1D transfer left the datapath and all its write responses arrived
+    logic flush_done;
+
+    // A write response is presented but not yet accepted
+    logic w_rsp_stalled_d, w_rsp_stalled_q;
+
+    // The last flag of the oldest active 1D transfer
+    logic super_last, super_last_q;
 
 
     //--------------------------------------
@@ -169,7 +186,7 @@ module idma_error_handler #(
         .valid_i      ( w_consume_i         ),
         .ready_o      ( /* NOT CONNECTED */ ),
         .data_o       ( w_addr_head         ),
-        .valid_o      ( /* NOT CONNECTED */ ),
+        .valid_o      ( w_rsp_pending       ),
         .ready_i      ( w_store_pop         )
     );
 
@@ -197,6 +214,12 @@ module idma_error_handler #(
         end
     end
 
+    assign multi_outst = (num_outst_q > 'd1) | (req_valid_i & req_ready_i);
+
+    // `w_super_last_i` moves on with the write responses. Hold the flag of the transfer an error
+    // was reported for until its deferred response is sent.
+    assign super_last = (state_q == IDLE) ? w_super_last_i : super_last_q;
+
 
     //--------------------------------------
     // Error Handler FSM
@@ -206,15 +229,14 @@ module idma_error_handler #(
         // defaults:
         // interfaces are idle
         rsp_o              =  '0;
-        rsp_o.last         = w_super_last_i;
+        rsp_o.last         = super_last;
         rsp_valid_o        = 1'b0;
         eh_ready_o         = 1'b0;
         r_dp_ready_o       =  '0;
         w_dp_ready_o       =  '0;
-        // keep datapath and legalizer active
+        // keep datapath active
         dp_poison_o        = 1'b0;
-        legalizer_flush_o  = 1'b0;
-        legalizer_kill_o   = 1'b0;
+        w_rsp_stalled_d    = 1'b0;
         // keep state
         state_d            = state_q;
 
@@ -230,8 +252,9 @@ module idma_error_handler #(
                 // a proper write response (lowest priority)
                 if (w_dp_rsp_i.resp == axi_pkg::RESP_OKAY & w_dp_valid_i & w_last_burst_i) begin
                     rsp_o       =  '0;
-                    rsp_o.last  = w_super_last_i;
+                    rsp_o.last  = super_last;
                     rsp_valid_o = 1'b1;
+                    w_rsp_stalled_d = !rsp_ready_i;
                     //rb_out_ready = 1'b1; // pop buffer
                 end
 
@@ -239,12 +262,13 @@ module idma_error_handler #(
                 if (w_dp_rsp_i.resp != axi_pkg::RESP_OKAY & w_dp_valid_i) begin
                     // assemble error package
                     rsp_o.error          = 1'b1;
-                    rsp_o.last           = w_super_last_i;
+                    rsp_o.last           = super_last;
                     rsp_o.pld.cause      = w_dp_rsp_i.resp;
                     rsp_o.pld.err_type   = idma_pkg::BUS_WRITE;
                     rsp_o.pld.burst_addr = w_addr_head;
                     //store_update         = 1'b1;
                     rsp_valid_o          = 1'b1;
+                    w_rsp_stalled_d      = !rsp_ready_i;
                     // block read datapath response on write error
                     r_dp_ready_o         = 1'b0;
                     // go to one of the wait states once response is accepted
@@ -257,17 +281,23 @@ module idma_error_handler #(
                     end
                 end
 
+                // a write response that is already presented has to be accepted first
+                if (r_dp_rsp_i.resp != axi_pkg::RESP_OKAY & r_dp_valid_i & w_rsp_stalled_q) begin
+                    r_dp_ready_o         = 1'b0;
+
                 // jump to wait if a read error happens (highest priority)
-                if (r_dp_rsp_i.resp != axi_pkg::RESP_OKAY & r_dp_valid_i) begin
+                end else if (r_dp_rsp_i.resp != axi_pkg::RESP_OKAY & r_dp_valid_i) begin
                     // assemble error package
                     rsp_o.error          = 1'b1;
-                    rsp_o.last           = w_super_last_i;
+                    rsp_o.last           = super_last;
                     rsp_o.pld.cause      = r_dp_rsp_i.resp;
                     rsp_o.pld.err_type   = idma_pkg::BUS_READ;
                     rsp_o.pld.burst_addr = r_addr_head;
                     //store_update         = 1'b1;
                     rsp_valid_o          = 1'b1;
-                    // block write datapath response on read error
+                    w_rsp_stalled_d      = 1'b0;
+                    // consume the read error; block write datapath response on read error
+                    r_dp_ready_o         = rsp_ready_i;
                     w_dp_ready_o         = 1'b0;
                     // go to wait state once response is accepted
                     if (rsp_ready_i) begin
@@ -291,7 +321,7 @@ module idma_error_handler #(
                         // - the transfers are small no flush required
                         // - some transfers might complete properly so no flush allowed!
                         // in this case just continue
-                        if (num_outst_q > 'd1) begin
+                        if (multi_outst) begin
                             eh_ready_o = 1'b1;
                             state_d    = IDLE;
                         // we are aborting a long transfer (it is still in the legalizer and
@@ -325,7 +355,7 @@ module idma_error_handler #(
                         // - the transfers are small no flush required
                         // - some transfers might complete properly so no flush allowed!
                         // in this case just continue
-                        if (num_outst_q > 'd1) begin
+                        if (multi_outst) begin
                             eh_ready_o = 1'b1;
                             state_d    = EMIT_EXTRA_RSP;
                         // we are aborting a long transfer (it is still in the legalizer and
@@ -353,16 +383,13 @@ module idma_error_handler #(
             // flush the legalizer until the datapath is idle, then kill the active transfer
             // in the legalizer and emit a response
             LEG_FLUSH : begin
-                dp_poison_o       = 1'b1;
-                // flush legalizer
-                legalizer_flush_o = 1'b1;
+                dp_poison_o  = 1'b1;
                 // let the current transfer finish
                 w_dp_ready_o = 1'b1;
                 r_dp_ready_o = 1'b1;
-                // once the datapath is idle return to idle
-                if (!dp_busy_i) begin
-                    state_d          = EMIT_EXTRA_RSP;
-                    legalizer_kill_o = 1'b1;
+                // once the datapath is idle and all write responses arrived return to idle
+                if (flush_done) begin
+                    state_d = EMIT_EXTRA_RSP;
                 end
             end
 
@@ -370,6 +397,12 @@ module idma_error_handler #(
             default :;
         endcase
     end
+
+    // Outside of the FSM process to avoid a combinational loop: `req_ready_i` depends on the flush
+    // and the FSM on `multi_outst`
+    assign flush_done        = !dp_busy_i & !w_rsp_pending;
+    assign legalizer_flush_o = (state_q == LEG_FLUSH);
+    assign legalizer_kill_o  = legalizer_flush_o & flush_done;
 
 
     //--------------------------------------
@@ -384,5 +417,7 @@ module idma_error_handler #(
     //--------------------------------------
     `FF(state_q,         state_d, IDLE, clk_i, rst_ni)
     `FF(num_outst_q, num_outst_d,   '0, clk_i, rst_ni)
+    `FF(super_last_q, super_last,   '0, clk_i, rst_ni)
+    `FF(w_rsp_stalled_q, w_rsp_stalled_d, '0, clk_i, rst_ni)
 
 endmodule
