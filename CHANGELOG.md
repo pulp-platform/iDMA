@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
     [#300](https://github.com/pulp-platform/iDMA/issues/300).
   - A read error is consumed when it is reported together with a write error. It was reported
     again after every action [#298](https://github.com/pulp-platform/iDMA/issues/298).
+  - A write response that waits for `rsp_ready_i` is no longer replaced by a read error.
 
 ## 0.7.4 - 2026-10-06
 

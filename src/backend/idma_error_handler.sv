@@ -129,6 +129,9 @@ module idma_error_handler #(
     // Number of outstanding 1D transfers in the datapath
     num_outst_t num_outst_d, num_outst_q;
 
+    // A write response is presented but not yet accepted
+    logic w_rsp_stalled_d, w_rsp_stalled_q;
+
 
     //--------------------------------------
     // Burst Address FIFOs
@@ -217,6 +220,7 @@ module idma_error_handler #(
         dp_poison_o        = 1'b0;
         legalizer_flush_o  = 1'b0;
         legalizer_kill_o   = 1'b0;
+        w_rsp_stalled_d    = 1'b0;
         // keep state
         state_d            = state_q;
 
@@ -234,6 +238,7 @@ module idma_error_handler #(
                     rsp_o       =  '0;
                     rsp_o.last  = w_super_last_i;
                     rsp_valid_o = 1'b1;
+                    w_rsp_stalled_d = !rsp_ready_i;
                     //rb_out_ready = 1'b1; // pop buffer
                 end
 
@@ -247,6 +252,7 @@ module idma_error_handler #(
                     rsp_o.pld.burst_addr = w_addr_head;
                     //store_update         = 1'b1;
                     rsp_valid_o          = 1'b1;
+                    w_rsp_stalled_d      = !rsp_ready_i;
                     // block read datapath response on write error
                     r_dp_ready_o         = 1'b0;
                     // go to one of the wait states once response is accepted
@@ -259,8 +265,12 @@ module idma_error_handler #(
                     end
                 end
 
+                // a write response that is already presented has to be accepted first
+                if (r_dp_rsp_i.resp != axi_pkg::RESP_OKAY & r_dp_valid_i & w_rsp_stalled_q) begin
+                    r_dp_ready_o         = 1'b0;
+
                 // jump to wait if a read error happens (highest priority)
-                if (r_dp_rsp_i.resp != axi_pkg::RESP_OKAY & r_dp_valid_i) begin
+                end else if (r_dp_rsp_i.resp != axi_pkg::RESP_OKAY & r_dp_valid_i) begin
                     // assemble error package
                     rsp_o.error          = 1'b1;
                     rsp_o.last           = w_super_last_i;
@@ -269,6 +279,7 @@ module idma_error_handler #(
                     rsp_o.pld.burst_addr = r_addr_head;
                     //store_update         = 1'b1;
                     rsp_valid_o          = 1'b1;
+                    w_rsp_stalled_d      = 1'b0;
                     // consume the read error; block write datapath response on read error
                     r_dp_ready_o         = rsp_ready_i;
                     w_dp_ready_o         = 1'b0;
@@ -387,5 +398,6 @@ module idma_error_handler #(
     //--------------------------------------
     `FF(state_q,         state_d, IDLE, clk_i, rst_ni)
     `FF(num_outst_q, num_outst_d,   '0, clk_i, rst_ni)
+    `FF(w_rsp_stalled_q, w_rsp_stalled_d, '0, clk_i, rst_ni)
 
 endmodule

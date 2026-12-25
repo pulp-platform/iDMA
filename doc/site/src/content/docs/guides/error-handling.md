@@ -57,7 +57,7 @@ The error handler (`idma_error_handler`) implements a 5-state FSM:
 
 The `WAIT_LAST_W` state exists because write errors on the last burst of a transfer require special handling. Normally, the backend emits a completion response when the last write finishes. But if that last write *also* faults, the error response must be sent *before* the completion response, requiring an extra `EMIT_EXTRA_RSP` state.
 
-Read errors have higher priority than write errors - if both occur simultaneously, the read error is reported first. The write error follows once the transfer continues; a flush after ABORT discards all further errors of the transfer.
+Read errors have higher priority than write errors - if both occur simultaneously, the read error is reported first. The write error follows once the transfer continues; a flush after ABORT discards all further errors of the transfer. A write response that is already waiting for `rsp_ready` is not overtaken.
 
 ## Actions
 
