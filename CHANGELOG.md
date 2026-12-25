@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   - `ABORT` waits for all outstanding write responses. A late response completed the transfer a
     second time or was reported as an error of a transfer that was already done
     [#307](https://github.com/pulp-platform/iDMA/issues/307).
+  - `ABORT` no longer drops a transfer that is accepted in the same cycle.
 
 ## 0.7.4 - 2026-10-06
 

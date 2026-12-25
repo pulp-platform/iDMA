@@ -129,8 +129,14 @@ module idma_error_handler #(
     // Number of outstanding 1D transfers in the datapath
     num_outst_t num_outst_d, num_outst_q;
 
+    // More than one 1D transfer is active, including one accepted in the current cycle
+    logic multi_outst;
+
     // At least one write burst still waits for its response
     logic w_rsp_pending;
+
+    // The aborted 1D transfer left the datapath and all its write responses arrived
+    logic flush_done;
 
     // A write response is presented but not yet accepted
     logic w_rsp_stalled_d, w_rsp_stalled_q;
@@ -208,6 +214,8 @@ module idma_error_handler #(
         end
     end
 
+    assign multi_outst = (num_outst_q > 'd1) | (req_valid_i & req_ready_i);
+
     // `w_super_last_i` moves on with the write responses. Hold the flag of the transfer an error
     // was reported for until its deferred response is sent.
     assign super_last = (state_q == IDLE) ? w_super_last_i : super_last_q;
@@ -226,10 +234,8 @@ module idma_error_handler #(
         eh_ready_o         = 1'b0;
         r_dp_ready_o       =  '0;
         w_dp_ready_o       =  '0;
-        // keep datapath and legalizer active
+        // keep datapath active
         dp_poison_o        = 1'b0;
-        legalizer_flush_o  = 1'b0;
-        legalizer_kill_o   = 1'b0;
         w_rsp_stalled_d    = 1'b0;
         // keep state
         state_d            = state_q;
@@ -315,7 +321,7 @@ module idma_error_handler #(
                         // - the transfers are small no flush required
                         // - some transfers might complete properly so no flush allowed!
                         // in this case just continue
-                        if (num_outst_q > 'd1) begin
+                        if (multi_outst) begin
                             eh_ready_o = 1'b1;
                             state_d    = IDLE;
                         // we are aborting a long transfer (it is still in the legalizer and
@@ -349,7 +355,7 @@ module idma_error_handler #(
                         // - the transfers are small no flush required
                         // - some transfers might complete properly so no flush allowed!
                         // in this case just continue
-                        if (num_outst_q > 'd1) begin
+                        if (multi_outst) begin
                             eh_ready_o = 1'b1;
                             state_d    = EMIT_EXTRA_RSP;
                         // we are aborting a long transfer (it is still in the legalizer and
@@ -377,16 +383,13 @@ module idma_error_handler #(
             // flush the legalizer until the datapath is idle, then kill the active transfer
             // in the legalizer and emit a response
             LEG_FLUSH : begin
-                dp_poison_o       = 1'b1;
-                // flush legalizer
-                legalizer_flush_o = 1'b1;
+                dp_poison_o  = 1'b1;
                 // let the current transfer finish
                 w_dp_ready_o = 1'b1;
                 r_dp_ready_o = 1'b1;
                 // once the datapath is idle and all write responses arrived return to idle
-                if (!dp_busy_i & !w_rsp_pending) begin
-                    state_d          = EMIT_EXTRA_RSP;
-                    legalizer_kill_o = 1'b1;
+                if (flush_done) begin
+                    state_d = EMIT_EXTRA_RSP;
                 end
             end
 
@@ -394,6 +397,12 @@ module idma_error_handler #(
             default :;
         endcase
     end
+
+    // Outside of the FSM process to avoid a combinational loop: `req_ready_i` depends on the flush
+    // and the FSM on `multi_outst`
+    assign flush_done        = !dp_busy_i & !w_rsp_pending;
+    assign legalizer_flush_o = (state_q == LEG_FLUSH);
+    assign legalizer_kill_o  = legalizer_flush_o & flush_done;
 
 
     //--------------------------------------
