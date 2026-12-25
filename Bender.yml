@@ -140,6 +140,7 @@ sources:
   - target: idma_test
     files:
       - target/rtl/tb_idma_generated.sv
+      - test/tb_idma_error_handler.sv
       - test/tb_idma_otf_transpose.sv
       - test/tb_idma_transpose_nd.sv
       - test/tb_idma_transpose_obi.sv

@@ -102,6 +102,7 @@ After issuing CONTINUE or ABORT and receiving the final completion response, the
 - **ErrorCap parameter**: Must be set at elaboration time. When `NO_ERROR_HANDLING`, all error signals are tied to neutral values and the error handler is bypassed
 - **AXI compliance**: Once a burst is issued, all beats must complete - the error handler cannot cancel individual beats mid-burst. ABORT takes effect at burst boundaries
 - **Outstanding transfer limit**: The error handler tracks outstanding transfers with a credit counter sized to `MetaFifoDepth + 2`. The `cnt_busy` signal indicates transfers are still in-flight
+- **ABORT needs coupled bursts**: With `decouple_rw` set, the flush can stop the read and the write side after a different number of bytes. The datapath then never drains and the backend stays busy. Only use CONTINUE for such transfers
 
 ## Source Files
 
