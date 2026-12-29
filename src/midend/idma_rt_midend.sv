@@ -136,9 +136,9 @@ module idma_rt_midend #(
         assign idma_nd_req[c].d_req[0].reps        = num_1d_reps_i   [c];
         assign idma_nd_req[c].d_req[0].src_strides = src_1d_stride_i [c];
         assign idma_nd_req[c].d_req[0].dst_strides = dst_1d_stride_i [c];
-        assign idma_nd_req[c].d_req[1].reps        = num_1d_reps_i   [c];
-        assign idma_nd_req[c].d_req[1].src_strides = src_1d_stride_i [c];
-        assign idma_nd_req[c].d_req[1].dst_strides = dst_1d_stride_i [c];
+        assign idma_nd_req[c].d_req[1].reps        = num_2d_reps_i   [c];
+        assign idma_nd_req[c].d_req[1].src_strides = src_2d_stride_i [c];
+        assign idma_nd_req[c].d_req[1].dst_strides = dst_2d_stride_i [c];
         assign idma_nd_req[c].d_req[0].scale_strides = '0;
         assign idma_nd_req[c].d_req[1].scale_strides = '0;
 
