@@ -141,9 +141,12 @@ end else if (DataWidth == 32) begin : gen_32_data_path
     assign descriptor_data_last         = r_chan_i.data;
     assign idma_req_inflight_o          = fetch_counter_q != 3'd0;
 
+    // Each 64-bit word arrives low half first. Keep the same word order as the 64-bit path.
     assign current_descriptor = {
-        descriptor_data_q,
-        descriptor_data_last
+        descriptor_data_q[1:0],
+        descriptor_data_q[3:2],
+        descriptor_data_q[5:4],
+        descriptor_data_last, descriptor_data_q[6]
     };
 
     always_comb begin : proc_fetch_data
