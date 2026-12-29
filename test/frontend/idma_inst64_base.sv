@@ -117,6 +117,8 @@ module idma_inst64_base #(
     //--------------------------------------
     axi_req_t  [NumChannels-1:0] mem_req;
     axi_resp_t [NumChannels-1:0] mem_res;
+    // Tests can hold back channel 0's AXI write responses before the first B is offered.
+    bit stall_b;
 
     // Antiphase R/W stall: the DMA buffer alternately backs up and runs dry.
     // A go bit only falls after its channel handshake, so no valid is ever withdrawn.
@@ -145,8 +147,12 @@ module idma_inst64_base #(
             axi_res[0].r_valid = mem_res[0].r_valid && r_go;
         end
     end else begin : gen_no_stall
-        assign mem_req = axi_req;
-        assign axi_res = mem_res;
+        always_comb begin
+            mem_req = axi_req;
+            axi_res = mem_res;
+            mem_req[0].b_ready = axi_req[0].b_ready && !stall_b;
+            axi_res[0].b_valid = mem_res[0].b_valid && !stall_b;
+        end
     end
 
     for (genvar c = 0; c < NumChannels; c++) begin : gen_mem_ch

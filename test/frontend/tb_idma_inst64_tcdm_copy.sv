@@ -128,6 +128,34 @@ module tb_idma_inst64_tcdm_copy;
         harness.drv_if.dma_wait(tid, 3'd0);
     endtask
 
+    // Queue a TCDM write and a read behind an AXI write whose B response is delayed.
+    // The pending OBI write acknowledgement must never be presented as read data.
+    task automatic check_stalled_obi_response();
+        tf_id_t tid;
+        for (int i = 0; i < 8; i++) begin
+            harness.gen_obi_access.obi_mem_write_byte(TcdmUser + i, 8'hC3);
+        end
+        sentinel_axi(AxiInit, 8);
+        harness.stall_b = 1'b1;
+        harness.drv_if.dma_set_source(AxiSrc);
+        harness.drv_if.dma_set_dest(AxiDst);
+        harness.drv_if.dma_start_copy(8, 2'b00, 3'd0, tid);
+        harness.drv_if.dma_set_dest(TcdmBuf);
+        harness.drv_if.dma_start_copy(8, 2'b00, 3'd0, tid);
+        harness.drv_if.dma_set_source(TcdmUser);
+        harness.drv_if.dma_set_dest(AxiInit);
+        harness.drv_if.dma_start_copy(8, 2'b00, 3'd0, tid);
+
+        repeat (24) @(posedge harness.clk);
+        if (!obi_res.rvalid || obi_req.rready || !harness.i_dut.obi_write_rsp[0].rvalid) begin
+            $fatal(1, "expected the stalled OBI response to remain on the write port");
+        end
+        @(negedge harness.clk);
+        harness.stall_b = 1'b0;
+        harness.drv_if.dma_wait(tid, 3'd0);
+        check_axi(AxiInit, 8, 9'h0C3);
+    endtask
+
     initial begin : test_sequence
         tf_id_t      tid;
         int unsigned wr_after_stage;
@@ -195,6 +223,7 @@ module tb_idma_inst64_tcdm_copy;
             $fatal(1, "events counted %0d/%0d OBI wr/rd, the bus sniff saw %0d/%0d",
                    ev_wr_beats, ev_rd_beats, obi_wr_beats, obi_rd_beats);
         end
+        check_stalled_obi_response();
         if (harness.drv_if.rsp_pending() != 0) begin
             $fatal(1, "%0d unexpected accelerator responses left over",
                    harness.drv_if.rsp_pending());

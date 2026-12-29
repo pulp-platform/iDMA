@@ -158,8 +158,6 @@ module idma_inst64_top #(
     // internal OBI channels
     obi_req_t [NumChannels-1:0] obi_read_req, obi_write_req;
     obi_res_t [NumChannels-1:0] obi_read_rsp, obi_write_rsp;
-    logic     [NumChannels-1:0] obi_we_q, obi_we_d;
-    logic                       obi_req_o_rready;
 
     // backend signals
     idma_req_t [NumChannels-1:0] idma_req;
@@ -362,14 +360,15 @@ module idma_inst64_top #(
         end
 
         if (EnableTcdmObi) begin : gen_tcdm_obi_port
-            `FF(obi_we_q[c], obi_we_d[c], '0, clk_i, rst_ni)
-            always_comb begin : gen_obi_rw_arbitration
-                if (obi_write_req[c].req) begin
-                    obi_we_d[c] = '1;
-                end else begin
-                    obi_we_d[c] = '0;
-                end
-            end
+            logic req_valid, req_write, hold_read_d, hold_read_q;
+            logic route_ready, route_valid, rsp_write, rsp_ready;
+
+            // Prefer writes, but keep an already offered read selected until its grant.
+            assign req_write = obi_write_req[c].req && !hold_read_q;
+            assign hold_read_d = obi_req_o[c].req && !obi_res_i[c].gnt && !req_write;
+            `FF(hold_read_q, hold_read_d, 1'b0, clk_i, rst_ni)
+
+            assign obi_req_o[c].req = req_valid && route_ready;
 
             cc_stream_mux #(
                 .data_t       ( obi_a_chan_t ),
@@ -378,20 +377,41 @@ module idma_inst64_top #(
                 .inp_data_i   ( {obi_write_req[c].a,        obi_read_req[c].a     } ),
                 .inp_valid_i  ( {obi_write_req[c].req,      obi_read_req[c].req   } ),
                 .inp_ready_o  ( {obi_write_rsp[c].gnt,      obi_read_rsp[c].gnt   } ),
-                .inp_sel_i    ( obi_we_d[c]                                         ),
+                .inp_sel_i    ( req_write                                           ),
                 .oup_data_o   ( obi_req_o[c].a                                      ),
-                .oup_valid_o  ( obi_req_o[c].req                                    ),
-                .oup_ready_i  ( obi_res_i[c].gnt                                    )
+                .oup_valid_o  ( req_valid                                           ),
+                .oup_ready_i  ( obi_res_i[c].gnt && route_ready                     )
             );
 
+            // OBI replies in grant order. Track the direction of each outstanding request
+            // across both ports until its response is accepted, including stalls on R.
+            cc_stream_fifo #(
+                .FallThrough ( 1'b0              ),
+                .Depth       ( 2 * NumAxInFlight ),
+                .data_t      ( logic             )
+            ) i_obi_routes (
+                .clk_i,
+                .rst_ni,
+                .clr_i   ( 1'b0                                      ),
+                .flush_i ( 1'b0                                      ),
+                .usage_o (                                           ),
+                .data_i  ( req_write                                 ),
+                .valid_i ( obi_req_o[c].req && obi_res_i[c].gnt      ),
+                .ready_o ( route_ready                               ),
+                .data_o  ( rsp_write                                 ),
+                .valid_o ( route_valid                               ),
+                .ready_i ( obi_res_i[c].rvalid && obi_req_o[c].rready )
+            );
+
+            assign obi_req_o[c].rready = route_valid && rsp_ready;
             cc_stream_demux #(
                 .NumOup      ( 32'd2 )
             ) i_obi_rw_demux (
-                .inp_valid_i ( obi_res_i[c].rvalid ),
-                .inp_ready_o ( obi_req_o[c].rready ),
-                .oup_sel_i   ( obi_we_q[c]                      ),
-                .oup_valid_o ( {obi_write_rsp[c].rvalid , obi_read_rsp[c].rvalid } ),
-                .oup_ready_i ( {obi_write_req[c].rready ,  obi_read_req[c].rready    } )
+                .inp_valid_i ( obi_res_i[c].rvalid && route_valid                 ),
+                .inp_ready_o ( rsp_ready                                          ),
+                .oup_sel_i   ( rsp_write                                          ),
+                .oup_valid_o ( {obi_write_rsp[c].rvalid, obi_read_rsp[c].rvalid} ),
+                .oup_ready_i ( {obi_write_req[c].rready, obi_read_req[c].rready} )
             );
 
             always_comb begin : gen_obi_response
