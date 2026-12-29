@@ -28,6 +28,12 @@ module tb_idma_rt_midend;
     `IDMA_TYPEDEF_FULL_RSP_T(idma_rsp_t, axi_addr_t)
     `IDMA_TYPEDEF_FULL_ND_REQ_T(idma_nd_req_t, idma_req_t, reps_t, strides_t)
 
+    // Distinct values expose crossed or duplicated dimension inputs.
+    localparam idma_d_req_t Dims [NumDim-1] = '{
+        '{reps: 32'd2, src_strides: 32'd16,  dst_strides: 32'd32,  scale_strides: '0},
+        '{reps: 32'd3, src_strides: 32'd256, dst_strides: 32'd512, scale_strides: '0}
+    };
+
     tf_len_t [NumEvents-1:0] event_counts = '0;
     logic    [NumEvents-1:0] event_ena    = '0;
 
@@ -77,12 +83,12 @@ module tb_idma_rt_midend;
         .src_addr_i        ( '0               ),
         .dst_addr_i        ( '0               ),
         .length_i          ( {32'd1, 32'd2, 32'd3, 32'd4, 32'd5} ),
-        .src_1d_stride_i   ( '0               ),
-        .dst_1d_stride_i   ( '0               ),
-        .num_1d_reps_i     ( '0               ),
-        .src_2d_stride_i   ( '0               ),
-        .dst_2d_stride_i   ( '0               ),
-        .num_2d_reps_i     ( '0               ),
+        .src_1d_stride_i   ( {NumEvents{Dims[0].src_strides}} ),
+        .dst_1d_stride_i   ( {NumEvents{Dims[0].dst_strides}} ),
+        .num_1d_reps_i     ( {NumEvents{Dims[0].reps}}        ),
+        .src_2d_stride_i   ( {NumEvents{Dims[1].src_strides}} ),
+        .dst_2d_stride_i   ( {NumEvents{Dims[1].dst_strides}} ),
+        .num_2d_reps_i     ( {NumEvents{Dims[1].reps}}        ),
         .event_ena_i       ( event_ena        ),
         .event_counts_o    (                  ),
         .nd_req_o          ( out_req          ),
@@ -135,8 +141,18 @@ module tb_idma_rt_midend;
             bypass_rsp_seen   <= '0;
             internal_rsp_seen <= '0;
         end else begin
-            if (byp_req_valid && byp_req_ready)
+            if (byp_req_valid && byp_req_ready) begin
                 bypass_req_issued <= bypass_req_issued + 1;
+            end else if (out_req_handshake) begin
+                // A transfer without a bypass handshake came from an internal event.
+                foreach (Dims[d]) begin
+                    if (out_req.d_req[d] !== Dims[d])
+                        $fatal(1, "d_req[%0d] got (%0d,%0d,%0d) expected (%0d,%0d,%0d) scale=%0d",
+                               d, out_req.d_req[d].reps, out_req.d_req[d].src_strides,
+                               out_req.d_req[d].dst_strides, Dims[d].reps, Dims[d].src_strides,
+                               Dims[d].dst_strides, out_req.d_req[d].scale_strides);
+                end
+            end
             if (byp_rsp_valid && byp_rsp_ready)
                 bypass_rsp_seen <= bypass_rsp_seen + 1;
             // Responses not routed to bypass are internal.
@@ -185,6 +201,9 @@ module tb_idma_rt_midend;
             $fatal(1, "[tb_idma_rt_midend] routing mismatch: issued=%0d seen=%0d",
                    bypass_req_issued, bypass_rsp_seen);
         end
+
+        if (internal_rsp_seen == 0)
+            $fatal(1, "[tb_idma_rt_midend] no internal event completed");
 
         $display("[tb_idma_rt_midend] bypass req: %0d, bypass rsp: %0d, internal rsp: %0d",
                  bypass_req_issued, bypass_rsp_seen, internal_rsp_seen);
