@@ -74,7 +74,6 @@ module idma_mp_dist_midend #(
 
   // bypass
   assign idma_rsp_valid_o = &trans_complete_q;
-  assign idma_busy_o      = &backend_busy_q;
   assign idma_rsp_o       = |idma_rsp_i;
   assign idma_rsp_ready_o = idma_rsp_ready_i ? '1 : '0;
 
@@ -82,9 +81,12 @@ module idma_mp_dist_midend #(
   always_comb begin : proc_handle_status
     trans_complete_d = trans_complete_q;
     backend_busy_d = backend_busy_q;
+    idma_busy_o = '0;
     for (int unsigned i = 0; i < NumBEs; i++) begin
       trans_complete_d[i] = trans_complete_q[i] | idma_rsp_valid_i[i]| tie_off_trans_complete_q[i];
       backend_busy_d[i] = idma_busy_i[i];
+      // Keep each busy flag set while any registered backend reports it.
+      idma_busy_o |= backend_busy_q[i];
     end
     if (idma_rsp_valid_o) begin
       trans_complete_d = '0;
