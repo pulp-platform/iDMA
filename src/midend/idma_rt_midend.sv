@@ -83,6 +83,7 @@ module idma_rt_midend #(
 
     // signals around the external arbiter
     ext_arb_t ext_req, int_req, out_req;
+    logic     out_req_valid;
 
     // the choice signal
     logic choice, choice_head;
@@ -187,7 +188,7 @@ module idma_rt_midend #(
         .inp_valid_i ( { nd_req_valid_i, nd_req_valid_int } ),
         .inp_ready_o ( { nd_req_ready_o, nd_req_ready_int } ),
         .oup_data_o  ( out_req                              ),
-        .oup_valid_o ( nd_req_valid_o                       ),
+        .oup_valid_o ( out_req_valid                        ),
         .oup_ready_i ( nd_req_ready_i & choice_fifo_ready   )
     );
 
@@ -198,11 +199,12 @@ module idma_rt_midend #(
     assign int_req.req = idma_nd_req_int;
     assign int_req.src = 1'b0;
 
-    // arbiters outputs
-    assign nd_req_o = out_req.req;
-    assign choice   = out_req.src;
+    // Only forward a request when its response destination can be recorded.
+    assign nd_req_valid_o = out_req_valid & choice_fifo_ready;
+    assign nd_req_o       = out_req.req;
+    assign choice         = out_req.src;
 
-    // safe the choice in a fifo
+    // Save the choice on each downstream handshake.
     cc_stream_fifo #(
         .FallThrough ( 1'b0           ),
         .DataWidth   ( 32'd1          ),
@@ -214,7 +216,7 @@ module idma_rt_midend #(
         .flush_i    ( 1'b0                                  ),
         .usage_o    ( /* NC */                              ),
         .data_i     ( choice                                ),
-        .valid_i    ( nd_req_valid_o & nd_req_ready_i & choice_fifo_ready ),
+        .valid_i    ( nd_req_valid_o & nd_req_ready_i       ),
         .ready_o    ( choice_fifo_ready                     ),
         .data_o     ( choice_head                           ),
         .valid_o    ( /* NC */                              ),
