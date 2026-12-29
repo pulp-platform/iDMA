@@ -57,7 +57,7 @@ module idma_mp_split_midend #(
 );
 
   /// Width of the address regions
-  localparam int unsigned DmaRegionAddressBits = $clog2(RegionWidth);
+  localparam int unsigned DmaRegionAddressBits = RegionWidth > 1 ? $clog2(RegionWidth) : 1;
 
   /// Address type
   typedef logic [AddrWidth-1:0] addr_t;
@@ -104,14 +104,21 @@ module idma_mp_split_midend #(
 
   state_t state_d, state_q;
   idma_req_t req_d, req_q;
+  logic [DmaRegionAddressBits-1:0] start_offset, offset_d, offset_q;
+  logic [31:0] fragment_limit;
+
+  assign start_offset = RegionWidth == 1 ? '0 : start_addr[DmaRegionAddressBits-1:0];
+  assign fragment_limit = RegionWidth - 32'(state_q == Idle ? start_offset : offset_q);
 
   `FF(state_q, state_d, Idle, clk_i, rst_ni)
   `FF(req_q, req_d, '0, clk_i, rst_ni)
+  `FF(offset_q, offset_d, '0, clk_i, rst_ni)
 
   always_comb begin : proc_splitting
     // defaults
     state_d          = state_q;
     req_d            = req_q;
+    offset_d         = offset_q;
     idma_req_o       = idma_req_i;
     idma_req_valid_o = 1'b0;
     idma_req_ready_o = 1'b0;
@@ -120,7 +127,7 @@ module idma_mp_split_midend #(
     unique case (state_q)
       Idle: begin
         if (idma_req_valid_i) begin
-          if (RegionWidth-start_addr[DmaRegionAddressBits-1:0] >= idma_req_i.length) begin
+          if (fragment_limit >= idma_req_i.length) begin
             // No splitting required, just forward
             idma_req_valid_o = 1'b1;
             idma_req_ready_o = idma_req_ready_i;
@@ -130,16 +137,19 @@ module idma_mp_split_midend #(
             // Store and acknowledge
             req_d            = idma_req_i;
             idma_req_ready_o = 1'b1;
-            // Feed through the first request and modify it's size
-            idma_req_o.length = RegionWidth - start_addr[DmaRegionAddressBits-1:0];
+            // Clip the first request at the region boundary.
+            idma_req_o.length = fragment_limit;
             // Forward request
             idma_req_valid_o = 1'b1;
             if (idma_req_ready_i) begin
               // Increment the address and reduce the number of outstanding splits
-              req_d.length   -= RegionWidth - start_addr[DmaRegionAddressBits-1:0];
-              req_d.src_addr += RegionWidth - start_addr[DmaRegionAddressBits-1:0];
-              req_d.dst_addr += RegionWidth - start_addr[DmaRegionAddressBits-1:0];
-              req_valid         = 1'b1;
+              req_d.length   -= fragment_limit;
+              req_d.src_addr += fragment_limit;
+              req_d.dst_addr += fragment_limit;
+              req_valid       = 1'b1;
+            end else begin
+              // The parent was accepted, but its first fragment is still pending.
+              offset_d = start_offset;
             end
             state_d = Busy;
           end
@@ -150,18 +160,19 @@ module idma_mp_split_midend #(
         idma_req_o       = req_q;
         idma_req_valid_o = 1'b1;
         req_valid        = idma_req_ready_i;
-        if (req_q.length <= RegionWidth) begin
+        if (req_q.length <= fragment_limit) begin
           // Last split
           if (idma_req_ready_i) begin
             state_d = Idle;
           end
         end else begin
           // Clip size and increment address
-          idma_req_o.length = RegionWidth;
+          idma_req_o.length = fragment_limit;
           if (idma_req_ready_i) begin
-            req_d.length   = req_q.length - RegionWidth;
-            req_d.src_addr = req_q.src_addr + RegionWidth;
-            req_d.dst_addr = req_q.dst_addr + RegionWidth;
+            offset_d       = '0;
+            req_d.length   = req_q.length - fragment_limit;
+            req_d.src_addr = req_q.src_addr + fragment_limit;
+            req_d.dst_addr = req_q.dst_addr + fragment_limit;
           end
         end
       end
