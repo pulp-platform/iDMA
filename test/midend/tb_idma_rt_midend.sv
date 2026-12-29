@@ -8,15 +8,17 @@
 
 `include "idma/typedef.svh"
 
-/// Sanity testbench for the RT midend: checks bypass responses are routed
-/// to the bypass output, not lost to the internal sink.
-module tb_idma_rt_midend;
+/// Check RT midend backpressure and response routing under mixed traffic.
+module tb_idma_rt_midend #(
+    parameter int unsigned NumOutstanding = 4
+);
 
     logic clk;
     logic rst_n;
 
     localparam int unsigned NumEvents = 5;
     localparam int unsigned NumDim    = 3;
+    localparam int unsigned NumMixedBypass = 8;
 
     typedef logic [5:0]  axi_id_t;
     typedef logic [31:0] tf_len_t;
@@ -66,7 +68,7 @@ module tb_idma_rt_midend;
     idma_rt_midend #(
         .NumEvents      ( NumEvents      ),
         .EventCntWidth  ( 32'd32         ),
-        .NumOutstanding ( 32'd4          ),
+        .NumOutstanding ( NumOutstanding ),
         .addr_t         ( axi_addr_t     ),
         .idma_nd_req_t  ( idma_nd_req_t  ),
         .idma_rsp_t     ( idma_rsp_t     )
@@ -99,34 +101,28 @@ module tb_idma_rt_midend;
         .burst_rsp_ready_i ( byp_rsp_ready    )
     );
 
-    // Always accept the downstream request and acknowledge any response stream.
-    assign out_req_ready = 1'b1;
+    // Both response destinations are always ready.
     assign byp_rsp_ready = 1'b1;
 
-    // Drive a response one cycle after every accepted request (1:1 order).
     logic out_req_handshake;
     assign out_req_handshake = out_req_valid & out_req_ready;
 
     clocking bypass_cb @(posedge clk);
         default input #1step output #0;
-        input byp_req_ready;
-        output byp_req, byp_req_valid;
+        input byp_req_ready, out_req_valid, out_req;
+        output byp_req, byp_req_valid, out_req_ready;
     endclocking
 
+    // Delay responses long enough to keep the choice FIFO full for two cycles.
+    logic [NumOutstanding:0] rsp_pipe;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            out_rsp_valid <= 1'b0;
-            out_rsp       <= '0;
-        end else begin
-            // Hold an unconsumed response.
-            if (out_rsp_valid && !out_rsp_ready) begin
-                out_rsp_valid <= 1'b1;
-            end else begin
-                out_rsp_valid <= out_req_handshake;
-                out_rsp       <= '1;
-            end
-        end
+        if (!rst_n)
+            rsp_pipe <= '0;
+        else
+            rsp_pipe <= {rsp_pipe[NumOutstanding-1:0], out_req_handshake};
     end
+    assign out_rsp_valid = rsp_pipe[NumOutstanding];
+    assign out_rsp       = '1;
 
     // -- Counters ------------------------------------------------------
     always_ff @(posedge clk or negedge rst_n) begin
@@ -148,16 +144,54 @@ module tb_idma_rt_midend;
     // -- Bypass stimulus -----------------------------------------------
     initial begin : drive_bypass
         automatic idma_nd_req_t request = '0;
+        automatic int unsigned extra_transfers = 0;
+        out_req_ready = 1'b1;
         byp_req_valid = 1'b0;
         byp_req       = '0;
-        request.burst_req.src_addr = 32'hC000_0000;
         request.burst_req.dst_addr = 32'hD000_0000;
+        request.burst_req.length   = 32'd32;
 
         wait (rst_n === 1'b1);
-        @(posedge clk);
+        @(bypass_cb);
 
-        // Issue 8 bypass requests interleaved with the counter traffic.
-        for (int i = 0; i < 8; i++) begin
+        // Fill all tracking entries with bypass traffic before enabling events.
+        bypass_cb.byp_req_valid <= 1'b1;
+        for (int unsigned i = 0; i < NumOutstanding; i++) begin
+            request.burst_req.src_addr = 32'h2000 + 32*i;
+            bypass_cb.byp_req <= request;
+            @(bypass_cb);
+            if (!bypass_cb.byp_req_ready || !bypass_cb.out_req_valid ||
+                bypass_cb.out_req !== request)
+                $fatal(1, "[tb_idma_rt_midend] failed to forward request %0d", i);
+        end
+
+        // Hold the next request while the sink is ready but the FIFO is full.
+        request.burst_req.src_addr = 32'h2000 + 32*NumOutstanding;
+        bypass_cb.byp_req <= request;
+        repeat (2) begin
+            @(bypass_cb);
+            if (bypass_cb.byp_req_ready)
+                $fatal(1, "[tb_idma_rt_midend] accepted a request while full");
+            if (bypass_cb.out_req_valid) extra_transfers++;
+        end
+        if (extra_transfers != 0)
+            $fatal(1, "[tb_idma_rt_midend] forwarded %0d extra requests while full",
+                   extra_transfers);
+
+        // The first response freed a slot. Stall the sink, then accept once.
+        bypass_cb.out_req_ready <= 1'b0;
+        @(bypass_cb);
+        if (bypass_cb.byp_req_ready || !bypass_cb.out_req_valid || bypass_cb.out_req !== request)
+            $fatal(1, "[tb_idma_rt_midend] did not hold the stalled request");
+        bypass_cb.out_req_ready <= 1'b1;
+        @(bypass_cb);
+        if (!bypass_cb.byp_req_ready || !bypass_cb.out_req_valid || bypass_cb.out_req !== request)
+            $fatal(1, "[tb_idma_rt_midend] failed to resume after backpressure");
+        bypass_cb.byp_req_valid <= 1'b0;
+
+        // Interleave bypass requests with the counter traffic.
+        request.burst_req.src_addr = 32'hC000_0000;
+        for (int unsigned i = 0; i < NumMixedBypass; i++) begin
             repeat (3 + (i % 4)) @(bypass_cb);
             request.burst_req.length = 32'h0000_1000 + i;
             bypass_cb.byp_req <= request;
@@ -170,18 +204,23 @@ module tb_idma_rt_midend;
     // -- Main stimulus -------------------------------------------------
     initial begin
         event_counts = {32'd17, 32'd300, 32'd800, 32'd1000, 32'd2000};
-        #10ns;
-        event_ena    = {1'd1, 1'd1, 1'd1, 1'd1, 1'd1};
+        wait (bypass_req_issued == NumOutstanding + 1);
+        @(negedge clk);
+        event_ena = '1;
         #5000ns;
+        event_ena = '0;
 
-        // Bounded drain for outstanding bypass responses.
+        // Drain the remaining events and the response pipeline.
         for (int i = 0; i < 1000; i++) begin
-            if (bypass_rsp_seen >= bypass_req_issued) break;
+            if (!out_req_valid && rsp_pipe == '0) break;
             @(posedge clk);
         end
+        if (out_req_valid || rsp_pipe != '0)
+            $fatal(1, "[tb_idma_rt_midend] timed out draining responses");
 
         // Every bypass request must produce exactly one bypass response.
-        if (bypass_rsp_seen != bypass_req_issued) begin
+        if (bypass_req_issued != NumOutstanding + 1 + NumMixedBypass ||
+            bypass_rsp_seen != bypass_req_issued) begin
             $fatal(1, "[tb_idma_rt_midend] routing mismatch: issued=%0d seen=%0d",
                    bypass_req_issued, bypass_rsp_seen);
         end
